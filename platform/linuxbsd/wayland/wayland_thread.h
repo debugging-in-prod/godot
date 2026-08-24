@@ -72,6 +72,7 @@
 #include "wayland/protocol/xdg_shell.gen.h"
 #include "wayland/protocol/xdg_system_bell.gen.h"
 #include "wayland/protocol/xdg_toplevel_icon.gen.h"
+#include "wayland/protocol/wlr_layer_shell.gen.h"
 
 #include "wayland/protocol/godot_embedding_compositor.gen.h"
 
@@ -230,6 +231,9 @@ public:
 		struct zwp_text_input_manager_v3 *wp_text_input_manager = nullptr;
 		uint32_t wp_text_input_manager_name = 0;
 
+		struct zwlr_layer_shell_v1 *wlr_layer_shell = nullptr;
+		uint32_t wlr_layer_shell_name = 0;
+
 		// We're really not meant to use this one directly but we still need to know
 		// whether it's available.
 		uint32_t wp_fifo_manager_name = 0;
@@ -258,6 +262,7 @@ public:
 		bool tiled_top = false;
 		bool tiled_bottom = false;
 		bool suspended = false; // We can stop drawing.
+		int wayland_layer = 0; // 0 = normal, 1 = background, 2 = bottom, 3 = top, 4 = overlay
 
 		// These are true by default as it isn't guaranteed that we'll find an
 		// xdg-shell implementation with wm_capabilities available. If and once we
@@ -280,6 +285,7 @@ public:
 		struct wl_surface *wl_surface = nullptr;
 		struct xdg_surface *xdg_surface = nullptr;
 		struct xdg_toplevel *xdg_toplevel = nullptr;
+		struct zwlr_layer_surface_v1 *wlr_layer_surface = nullptr;
 
 		struct wp_viewport *wp_viewport = nullptr;
 		struct wp_fractional_scale_v1 *wp_fractional_scale = nullptr;
@@ -314,6 +320,17 @@ public:
 
 		// What the compositor is recommending us.
 		double preferred_fractional_scale = 0;
+
+		// Flag to prevent feedback loops during layer surface resizing
+		bool layer_surface_resizing = false;
+		
+		// Flag to defer layer surface commit until next frame (similar to buffer_scale_changed)
+		bool layer_surface_config_changed = false;
+		
+		// Rate limiting for configure events
+		uint64_t last_configure_time = 0;
+		uint32_t last_configure_width = 0;
+		uint32_t last_configure_height = 0;
 
 		struct zxdg_toplevel_decoration_v1 *xdg_toplevel_decoration = nullptr;
 
@@ -590,6 +607,7 @@ private:
 	ThreadData thread_data;
 
 	HashMap<DisplayServer::WindowID, WindowState> windows;
+	HashMap<DisplayServer::WindowID, int> pending_window_layers;
 
 	List<Ref<Message>> messages;
 
@@ -645,8 +663,6 @@ private:
 	struct wl_seat *wl_seat_current = nullptr;
 
 	bool frame = true;
-
-	RegistryState registry;
 
 	bool initialized = false;
 
@@ -734,6 +750,10 @@ private:
 	static void _xdg_popup_on_configure(void *data, struct xdg_popup *xdg_popup, int32_t x, int32_t y, int32_t width, int32_t height);
 	static void _xdg_popup_on_popup_done(void *data, struct xdg_popup *xdg_popup);
 	static void _xdg_popup_on_repositioned(void *data, struct xdg_popup *xdg_popup, uint32_t token);
+
+	// wlr-layer-shell event handlers.
+	static void _wlr_layer_surface_on_configure(void *data, struct zwlr_layer_surface_v1 *wlr_layer_surface, uint32_t serial, uint32_t width, uint32_t height);
+	static void _wlr_layer_surface_on_closed(void *data, struct zwlr_layer_surface_v1 *wlr_layer_surface);
 
 	// wayland-protocols event handlers.
 	static void _wp_fractional_scale_on_preferred_scale(void *data, struct wp_fractional_scale_v1 *wp_fractional_scale_v1, uint32_t scale);
@@ -903,6 +923,11 @@ private:
 		.repositioned = _xdg_popup_on_repositioned,
 	};
 
+	static constexpr struct zwlr_layer_surface_v1_listener wlr_layer_surface_listener = {
+		.configure = _wlr_layer_surface_on_configure,
+		.closed = _wlr_layer_surface_on_closed,
+	};
+
 	// wayland-protocols event listeners.
 	static constexpr struct wp_fractional_scale_v1_listener wp_fractional_scale_listener = {
 		.preferred_scale = _wp_fractional_scale_on_preferred_scale,
@@ -1049,6 +1074,18 @@ private:
 	static Vector<uint8_t> _wl_data_offer_read(struct wl_display *wl_display, const char *p_mime, struct wl_data_offer *wl_data_offer);
 	static Vector<uint8_t> _wp_primary_selection_offer_read(struct wl_display *wl_display, const char *p_mime, struct zwp_primary_selection_offer_v1 *wp_primary_selection_offer);
 
+	// Helper function to calculate layer surface anchor and margins from position and size
+	struct LayerSurfaceConfig {
+		uint32_t anchor;
+		int32_t margin_top;
+		int32_t margin_right;
+		int32_t margin_bottom;
+		int32_t margin_left;
+		int32_t width;
+		int32_t height;
+	};
+	static LayerSurfaceConfig _calculate_layer_surface_config(const Rect2i &p_rect, const Size2i &p_output_size);
+
 	static void _seat_state_set_current(WaylandThread::SeatState &p_ss);
 	static Ref<InputEventKey> _seat_state_get_key_event(SeatState *p_ss, xkb_keycode_t p_keycode, bool p_pressed);
 	static Ref<InputEventKey> _seat_state_get_unstuck_key_event(SeatState *p_ss, xkb_keycode_t p_keycode, bool p_pressed, Key p_key);
@@ -1065,6 +1102,7 @@ private:
 
 public:
 	Mutex &mutex = thread_data.mutex;
+	RegistryState registry;
 
 	struct wl_display *get_wl_display() const;
 
@@ -1128,6 +1166,11 @@ public:
 	void window_set_borderless(DisplayServer::WindowID p_window_id, bool p_borderless);
 	void window_set_title(DisplayServer::WindowID p_window_id, const String &p_title);
 	void window_set_app_id(DisplayServer::WindowID p_window_id, const String &p_app_id);
+	void window_set_wayland_layer(DisplayServer::WindowID p_window_id, int p_layer);
+
+	// Layer surface specific positioning and sizing
+	void window_set_layer_surface_rect(DisplayServer::WindowID p_window_id, const Rect2i &p_rect);
+	int window_get_wayland_layer(DisplayServer::WindowID p_window_id) const;
 
 	bool window_is_focused(DisplayServer::WindowID p_window_id);
 
@@ -1139,6 +1182,9 @@ public:
 	// Optional - require idle_inhibit_unstable_v1
 	void window_set_idle_inhibition(DisplayServer::WindowID p_window_id, bool p_enable);
 	bool window_get_idle_inhibition(DisplayServer::WindowID p_window_id) const;
+
+	// Mouse passthrough for transparent overlays
+	void window_set_mouse_passthrough(DisplayServer::WindowID p_window_id, const Vector<Vector2> &p_region);
 
 	ScreenData screen_get_data(int p_screen) const;
 	int get_screen_count() const;
