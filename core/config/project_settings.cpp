@@ -1733,6 +1733,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "display/window/size/window_height_override", PROPERTY_HINT_RANGE, "0,4320,1,or_greater"), 0); // 8K resolution
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "display/window/wayland/layer", PROPERTY_HINT_ENUM, "Normal,Background,Bottom,Top,Overlay"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "display/window/wayland/layer_screen", PROPERTY_HINT_RANGE, "-1,8,1"), -1);
 
 	GLOBAL_DEF("display/window/energy_saving/keep_screen_on", true);
 	GLOBAL_DEF("animation/warnings/check_invalid_track_paths", true);
