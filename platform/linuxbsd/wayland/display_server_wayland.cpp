@@ -331,6 +331,10 @@ bool DisplayServerWayland::has_feature(DisplayServerEnums::Feature p_feature) co
 			return AccessibilityServer::get_singleton()->is_supported();
 		} break;
 
+		case DisplayServerEnums::FEATURE_WAYLAND_LAYER_SHELL: {
+			return wayland_thread.is_wayland_layer_shell_supported();
+		} break;
+
 		default: {
 			return false;
 		}
@@ -884,6 +888,15 @@ void DisplayServerWayland::show_window(DisplayServerEnums::WindowID p_window_id)
 			// track them and we're gonna get our events transformed in unexpected ways.
 			wd.rect.position = Point2i();
 
+			if (p_window_id == DisplayServerEnums::MAIN_WINDOW_ID) {
+				// The surface role is fixed at creation time, so the configured layer
+				// has to be known before `window_create()` runs.
+				const int layer = GLOBAL_GET("display/window/wayland/layer");
+				if (layer != WaylandThread::WAYLAND_LAYER_NORMAL) {
+					wayland_thread.window_set_wayland_layer(p_window_id, (WaylandThread::WaylandLayer)layer);
+				}
+			}
+
 			DEBUG_LOG_WAYLAND(vformat("Creating regular window of size %s", wd.rect.size));
 			wayland_thread.window_create(p_window_id, wd.rect.size, wd.parent_id);
 			wayland_thread.window_set_min_size(p_window_id, wd.min_size);
@@ -1370,6 +1383,20 @@ void DisplayServerWayland::window_set_flag(DisplayServerEnums::WindowFlags p_fla
 	} else {
 		wd.flags &= ~(1 << p_flag);
 	}
+}
+
+void DisplayServerWayland::window_set_wayland_layer(int p_layer, DisplayServerEnums::WindowID p_window_id) {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	ERR_FAIL_INDEX(p_layer, WaylandThread::WAYLAND_LAYER_OVERLAY + 1);
+
+	wayland_thread.window_set_wayland_layer(p_window_id, (WaylandThread::WaylandLayer)p_layer);
+}
+
+int DisplayServerWayland::window_get_wayland_layer(DisplayServerEnums::WindowID p_window_id) const {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	return (int)wayland_thread.window_get_wayland_layer(p_window_id);
 }
 
 bool DisplayServerWayland::window_get_flag(DisplayServerEnums::WindowFlags p_flag, DisplayServerEnums::WindowID p_window_id) const {

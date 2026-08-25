@@ -804,6 +804,11 @@
 		<member name="visible" type="bool" setter="set_visible" getter="is_visible" default="true">
 			If [code]true[/code], the window is visible.
 		</member>
+		<member name="wayland_layer" type="int" setter="set_wayland_layer" getter="get_wayland_layer" enum="Window.WaylandLayer" default="0">
+			The desktop layer this window is placed on, which controls whether it sits above or below regular windows.
+			[b]Note:[/b] This is only supported on Wayland compositors implementing the [code]wlr-layer-shell[/code] protocol, and is ignored everywhere else. Use [constant DisplayServer.FEATURE_WAYLAND_LAYER_SHELL] to check for support at runtime.
+			[b]Note:[/b] Whether a window is layered is decided when it is created, so this can only be changed between two layers, not to or from [constant WAYLAND_LAYER_NORMAL]. For the main window, set [member ProjectSettings.display/window/wayland/layer] instead.
+		</member>
 		<member name="wrap_controls" type="bool" setter="set_wrap_controls" getter="is_wrapping_controls" default="false">
 			If [code]true[/code], the window's size will automatically update when a child node is added or removed, ignoring [member min_size] if the new size is bigger.
 			If [code]false[/code], you need to call [method child_controls_changed] manually.
@@ -1074,6 +1079,21 @@
 		</constant>
 		<constant name="WINDOW_INITIAL_POSITION_CENTER_SCREEN_WITH_KEYBOARD_FOCUS" value="5" enum="WindowInitialPosition">
 			Initial window position is the center of the screen containing the window with the keyboard focus.
+		</constant>
+		<constant name="WAYLAND_LAYER_NORMAL" value="0" enum="WaylandLayer">
+			The window is an ordinary window, managed by the compositor like any other.
+		</constant>
+		<constant name="WAYLAND_LAYER_BACKGROUND" value="1" enum="WaylandLayer">
+			The window is drawn behind everything else, at the same level as the desktop wallpaper.
+		</constant>
+		<constant name="WAYLAND_LAYER_BOTTOM" value="2" enum="WaylandLayer">
+			The window is drawn behind ordinary windows, but in front of the wallpaper.
+		</constant>
+		<constant name="WAYLAND_LAYER_TOP" value="3" enum="WaylandLayer">
+			The window is drawn in front of ordinary windows, like a panel or a taskbar.
+		</constant>
+		<constant name="WAYLAND_LAYER_OVERLAY" value="4" enum="WaylandLayer">
+			The window is drawn in front of everything else, including fullscreen windows, like a notification.
 		</constant>
 	</constants>
 	<theme_items>

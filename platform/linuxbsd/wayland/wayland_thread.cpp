@@ -33,6 +33,7 @@
 #ifdef WAYLAND_ENABLED
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/io/image.h"
 #include "core/os/os.h"
 
@@ -762,6 +763,12 @@ void WaylandThread::_wl_registry_on_global(void *data, struct wl_registry *wl_re
 		return;
 	}
 
+	if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
+		registry->wlr_layer_shell = (struct zwlr_layer_shell_v1 *)wl_registry_bind(wl_registry, name, &zwlr_layer_shell_v1_interface, CLAMP((int)version, 1, 4));
+		registry->wlr_layer_shell_name = name;
+		return;
+	}
+
 	if (strcmp(interface, zwp_tablet_manager_v2_interface.name) == 0) {
 		registry->wp_tablet_manager = (struct zwp_tablet_manager_v2 *)wl_registry_bind(wl_registry, name, &zwp_tablet_manager_v2_interface, 1);
 		registry->wp_tablet_manager_name = name;
@@ -1150,6 +1157,17 @@ void WaylandThread::_wl_registry_on_global_remove(void *data, struct wl_registry
 		}
 
 		registry->wp_idle_inhibit_manager_name = 0;
+
+		return;
+	}
+
+	if (name == registry->wlr_layer_shell_name) {
+		if (registry->wlr_layer_shell) {
+			zwlr_layer_shell_v1_destroy(registry->wlr_layer_shell);
+			registry->wlr_layer_shell = nullptr;
+		}
+
+		registry->wlr_layer_shell_name = 0;
 
 		return;
 	}
@@ -1624,6 +1642,37 @@ void WaylandThread::_xdg_popup_on_popup_done(void *data, struct xdg_popup *xdg_p
 	ev_msg->event = DisplayServerEnums::WINDOW_EVENT_FORCE_CLOSE;
 
 	ws->wayland_thread->push_message(ev_msg);
+}
+
+void WaylandThread::_wlr_layer_surface_on_configure(void *data, struct zwlr_layer_surface_v1 *wlr_layer_surface, uint32_t serial, uint32_t width, uint32_t height) {
+	WindowState *ws = (WindowState *)data;
+	ERR_FAIL_NULL(ws);
+
+	zwlr_layer_surface_v1_ack_configure(wlr_layer_surface, serial);
+
+	// A layer surface's configure is the counterpart of xdg_surface's: it is what
+	// tells us the surface has been mapped and can now take a buffer.
+	ws->ready = true;
+
+	// A zero width or height means the compositor is leaving that dimension up to
+	// us, in which case we keep whatever we already have.
+	int new_width = width > 0 ? (int)width : ws->rect.size.width;
+	int new_height = height > 0 ? (int)height : ws->rect.size.height;
+
+	if (new_width != ws->rect.size.width || new_height != ws->rect.size.height) {
+		window_state_update_size(ws, new_width, new_height);
+	}
+}
+
+void WaylandThread::_wlr_layer_surface_on_closed(void *data, struct zwlr_layer_surface_v1 *wlr_layer_surface) {
+	WindowState *ws = (WindowState *)data;
+	ERR_FAIL_NULL(ws);
+
+	Ref<WindowEventMessage> msg;
+	msg.instantiate();
+	msg->id = ws->id;
+	msg->event = DisplayServerEnums::WINDOW_EVENT_CLOSE_REQUEST;
+	ws->wayland_thread->push_message(msg);
 }
 
 void WaylandThread::_xdg_popup_on_repositioned(void *data, struct xdg_popup *xdg_popup, uint32_t token) {
@@ -4338,6 +4387,128 @@ Ref<WaylandThread::Message> WaylandThread::pop_message() {
 	return Ref<Message>();
 }
 
+uint32_t WaylandThread::_wayland_layer_to_protocol(WaylandLayer p_layer) {
+	switch (p_layer) {
+		case WAYLAND_LAYER_BACKGROUND:
+			return ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+		case WAYLAND_LAYER_BOTTOM:
+			return ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+		case WAYLAND_LAYER_TOP:
+			return ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+		case WAYLAND_LAYER_OVERLAY:
+			return ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+		default:
+			return ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+	}
+}
+
+WaylandThread::LayerSurfaceConfig WaylandThread::_calculate_layer_surface_config(const Rect2i &p_rect, const Size2i &p_output_size) {
+	LayerSurfaceConfig config;
+
+	const int x = p_rect.position.x;
+	const int y = p_rect.position.y;
+	const int width = p_rect.size.width;
+	const int height = p_rect.size.height;
+
+	// A surface covering the whole output is best expressed by anchoring to all
+	// four edges with a zero size: the compositor then sizes it to the output
+	// itself, which stays correct across resolution and scale changes and avoids
+	// the off-by-a-few-pixels drift the margin maths below is prone to.
+	if (width >= p_output_size.width && height >= p_output_size.height) {
+		config.anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
+				ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+		return config;
+	}
+
+	// Anchor to whichever edge the window sits closest to and express the
+	// remaining gap as a margin.
+	const int dist_left = x;
+	const int dist_right = p_output_size.width - (x + width);
+	const int dist_top = y;
+	const int dist_bottom = p_output_size.height - (y + height);
+
+	if (dist_left <= dist_right) {
+		config.anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+		config.margin_left = dist_left;
+	} else {
+		config.anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+		config.margin_right = dist_right;
+	}
+
+	if (dist_top <= dist_bottom) {
+		config.anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
+		config.margin_top = dist_top;
+	} else {
+		config.anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+		config.margin_bottom = dist_bottom;
+	}
+
+	config.width = width;
+	config.height = height;
+
+	return config;
+}
+
+void WaylandThread::_window_create_layer_surface(WindowState &p_ws) {
+	ERR_FAIL_NULL(registry.wlr_layer_shell);
+
+	// Pick which output the surface lives on. Passing null lets the compositor
+	// choose, which is a coin flip on a multi-monitor setup. `layer_screen` is an
+	// index into the output list; -1 (the default) picks the largest one.
+	Size2i output_size = Size2i(1920, 1080); // Fallback if no output reports geometry.
+	struct wl_output *target_output = nullptr;
+	const int layer_screen = GLOBAL_GET("display/window/wayland/layer_screen");
+
+	int index = 0;
+	int best_area = -1;
+	for (struct wl_output *output : registry.wl_outputs) {
+		ScreenState *screen_state = wl_output_get_screen_state(output);
+		if (!screen_state) {
+			index++;
+			continue;
+		}
+
+		const Size2i size = screen_state->data.size;
+
+		if (layer_screen >= 0) {
+			if (index == layer_screen) {
+				target_output = output;
+				output_size = size;
+				break;
+			}
+		} else {
+			const int area = size.width * size.height;
+			if (area > best_area) {
+				best_area = area;
+				target_output = output;
+				output_size = size;
+			}
+		}
+
+		index++;
+	}
+
+	p_ws.wlr_layer_surface = zwlr_layer_shell_v1_get_layer_surface(registry.wlr_layer_shell, p_ws.wl_surface, target_output, _wayland_layer_to_protocol(p_ws.wayland_layer), "godot");
+	zwlr_layer_surface_v1_add_listener(p_ws.wlr_layer_surface, &wlr_layer_surface_listener, &p_ws);
+
+	const LayerSurfaceConfig config = _calculate_layer_surface_config(p_ws.rect, output_size);
+
+	zwlr_layer_surface_v1_set_size(p_ws.wlr_layer_surface, config.width, config.height);
+	zwlr_layer_surface_v1_set_anchor(p_ws.wlr_layer_surface, config.anchor);
+	zwlr_layer_surface_v1_set_margin(p_ws.wlr_layer_surface, config.margin_top, config.margin_right, config.margin_bottom, config.margin_left);
+
+	// A negative exclusive zone lets the surface span the whole output instead of
+	// being pushed around by panels and bars that reserve space for themselves.
+	zwlr_layer_surface_v1_set_exclusive_zone(p_ws.wlr_layer_surface, -1);
+
+	// `on_demand` lets the surface take keyboard focus when clicked without
+	// stealing it outright. It only exists since version 4; older compositors get
+	// no keyboard interaction rather than an exclusive grab over the session.
+	if (wl_proxy_get_version((struct wl_proxy *)registry.wlr_layer_shell) >= 4) {
+		zwlr_layer_surface_v1_set_keyboard_interactivity(p_ws.wlr_layer_surface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+	}
+}
+
 void WaylandThread::window_create(DisplayServerEnums::WindowID p_window_id, const Size2i &p_size, DisplayServerEnums::WindowID p_parent_id) {
 	ERR_FAIL_COND(windows.has(p_window_id));
 	WindowState &ws = windows[p_window_id];
@@ -4373,7 +4544,19 @@ void WaylandThread::window_create(DisplayServerEnums::WindowID p_window_id, cons
 		ws.wp_color_management_surface = wp_color_manager_v1_get_surface(registry.wp_color_manager, ws.wl_surface);
 	}
 
-	bool decorated = false;
+	if (pending_window_layers.has(p_window_id)) {
+		const WaylandLayer layer = pending_window_layers[p_window_id];
+		pending_window_layers.erase(p_window_id);
+
+		if (layer != WAYLAND_LAYER_NORMAL && registry.wlr_layer_shell) {
+			ws.wayland_layer = layer;
+			_window_create_layer_surface(ws);
+		}
+	}
+
+	// A layer surface and an xdg-toplevel are mutually exclusive roles for the
+	// same wl_surface, so a layered window skips toplevel creation entirely.
+	bool decorated = ws.wlr_layer_surface != nullptr;
 
 #ifdef LIBDECOR_ENABLED
 	if (!decorated && libdecor_context) {
@@ -4423,12 +4606,17 @@ void WaylandThread::window_create(DisplayServerEnums::WindowID p_window_id, cons
 	ws.frame_callback = wl_surface_frame(ws.wl_surface);
 	wl_callback_add_listener(ws.frame_callback, &frame_wl_callback_listener, &ws);
 
-	if (registry.xdg_exporter_v2) {
-		ws.xdg_exported_v2 = zxdg_exporter_v2_export_toplevel(registry.xdg_exporter_v2, ws.wl_surface);
-		zxdg_exported_v2_add_listener(ws.xdg_exported_v2, &xdg_exported_v2_listener, &ws);
-	} else if (registry.xdg_exporter_v1) {
-		ws.xdg_exported_v1 = zxdg_exporter_v1_export(registry.xdg_exporter_v1, ws.wl_surface);
-		zxdg_exported_v1_add_listener(ws.xdg_exported_v1, &xdg_exported_v1_listener, &ws);
+	// Exporting is an xdg-toplevel operation. Asking for it on a surface that has
+	// the layer surface role instead is a protocol violation and gets the client
+	// disconnected outright.
+	if (!ws.wlr_layer_surface) {
+		if (registry.xdg_exporter_v2) {
+			ws.xdg_exported_v2 = zxdg_exporter_v2_export_toplevel(registry.xdg_exporter_v2, ws.wl_surface);
+			zxdg_exported_v2_add_listener(ws.xdg_exported_v2, &xdg_exported_v2_listener, &ws);
+		} else if (registry.xdg_exporter_v1) {
+			ws.xdg_exported_v1 = zxdg_exporter_v1_export(registry.xdg_exporter_v1, ws.wl_surface);
+			zxdg_exported_v1_add_listener(ws.xdg_exported_v1, &xdg_exported_v1_listener, &ws);
+		}
 	}
 
 	wl_surface_commit(ws.wl_surface);
@@ -4527,6 +4715,11 @@ void WaylandThread::window_destroy(DisplayServerEnums::WindowID p_window_id) {
 
 	if (ws.xdg_toplevel_decoration) {
 		zxdg_toplevel_decoration_v1_destroy(ws.xdg_toplevel_decoration);
+	}
+
+	if (ws.wlr_layer_surface) {
+		zwlr_layer_surface_v1_destroy(ws.wlr_layer_surface);
+		ws.wlr_layer_surface = nullptr;
 	}
 
 	if (ws.xdg_toplevel) {
@@ -5058,6 +5251,51 @@ void WaylandThread::window_set_app_id(DisplayServerEnums::WindowID p_window_id, 
 		xdg_toplevel_set_app_id(ws.xdg_toplevel, p_app_id.utf8().get_data());
 		return;
 	}
+}
+
+bool WaylandThread::is_wayland_layer_shell_supported() const {
+	return registry.wlr_layer_shell != nullptr;
+}
+
+void WaylandThread::window_set_wayland_layer(DisplayServerEnums::WindowID p_window_id, WaylandLayer p_layer) {
+	if (!windows.has(p_window_id)) {
+		// The window does not exist yet; remember the request so that
+		// `window_create` can pick the right surface role from the start.
+		pending_window_layers[p_window_id] = p_layer;
+		return;
+	}
+
+	WindowState &ws = windows[p_window_id];
+
+	if (ws.wayland_layer == p_layer) {
+		return;
+	}
+
+	// Switching between a layer surface and an xdg-toplevel means swapping the
+	// role of the underlying wl_surface, which Wayland does not allow. Changing
+	// between two layers is fine from version 2 onwards.
+	ERR_FAIL_COND_MSG((ws.wayland_layer == WAYLAND_LAYER_NORMAL) != (p_layer == WAYLAND_LAYER_NORMAL),
+			"Switching a window between a Wayland layer and a regular window requires recreating it.");
+
+	ERR_FAIL_NULL(ws.wlr_layer_surface);
+	ERR_FAIL_COND_MSG(wl_proxy_get_version((struct wl_proxy *)registry.wlr_layer_shell) < 2,
+			"Changing the layer of an existing window requires wlr-layer-shell version 2 or newer.");
+
+	ws.wayland_layer = p_layer;
+	zwlr_layer_surface_v1_set_layer(ws.wlr_layer_surface, _wayland_layer_to_protocol(p_layer));
+	wl_surface_commit(ws.wl_surface);
+}
+
+WaylandThread::WaylandLayer WaylandThread::window_get_wayland_layer(DisplayServerEnums::WindowID p_window_id) const {
+	if (!windows.has(p_window_id)) {
+		if (pending_window_layers.has(p_window_id)) {
+			return pending_window_layers[p_window_id];
+		}
+
+		return WAYLAND_LAYER_NORMAL;
+	}
+
+	return windows[p_window_id].wayland_layer;
 }
 
 void WaylandThread::set_icon(const Ref<Image> &p_icon, DisplayServerEnums::WindowID p_window_id) {

@@ -70,6 +70,7 @@
 #include "wayland/protocol/text_input.gen.h"
 #include "wayland/protocol/viewporter.gen.h"
 #include "wayland/protocol/wayland.gen.h"
+#include "wayland/protocol/wlr_layer_shell.gen.h"
 #include "wayland/protocol/xdg_activation.gen.h"
 #include "wayland/protocol/xdg_decoration.gen.h"
 #include "wayland/protocol/xdg_foreign_v2.gen.h"
@@ -194,6 +195,14 @@ public:
 		ColorProfile color_profile;
 	};
 
+	enum WaylandLayer {
+		WAYLAND_LAYER_NORMAL,
+		WAYLAND_LAYER_BACKGROUND,
+		WAYLAND_LAYER_BOTTOM,
+		WAYLAND_LAYER_TOP,
+		WAYLAND_LAYER_OVERLAY,
+	};
+
 	struct RegistryState {
 		HashSet<uint32_t> global_names;
 
@@ -274,6 +283,9 @@ public:
 		struct zwp_text_input_manager_v3 *wp_text_input_manager = nullptr;
 		uint32_t wp_text_input_manager_name = 0;
 
+		struct zwlr_layer_shell_v1 *wlr_layer_shell = nullptr;
+		uint32_t wlr_layer_shell_name = 0;
+
 		struct wp_pointer_warp_v1 *wp_pointer_warp = nullptr;
 		uint32_t wp_pointer_warp_name = 0;
 
@@ -308,6 +320,8 @@ public:
 		bool tiled_bottom = false;
 		bool suspended = false; // We can stop drawing.
 
+		WaylandLayer wayland_layer = WAYLAND_LAYER_NORMAL;
+
 		// These are true by default as it isn't guaranteed that we'll find an
 		// xdg-shell implementation with wm_capabilities available. If and once we
 		// receive a wm_capabilities event these will get reset and updated with
@@ -333,6 +347,7 @@ public:
 		struct wl_surface *wl_surface = nullptr;
 		struct xdg_surface *xdg_surface = nullptr;
 		struct xdg_toplevel *xdg_toplevel = nullptr;
+		struct zwlr_layer_surface_v1 *wlr_layer_surface = nullptr;
 
 		struct wp_viewport *wp_viewport = nullptr;
 		struct wp_fractional_scale_v1 *wp_fractional_scale = nullptr;
@@ -668,6 +683,9 @@ private:
 
 	HashMap<DisplayServerEnums::WindowID, WindowState> windows;
 
+	// Layers requested before their window exists, consumed by `window_create`.
+	HashMap<DisplayServerEnums::WindowID, WaylandLayer> pending_window_layers;
+
 	List<Ref<Message>> messages;
 
 	xdg_toplevel_icon_v1 *xdg_icon = nullptr;
@@ -827,6 +845,10 @@ private:
 	static void _xdg_popup_on_configure(void *data, struct xdg_popup *xdg_popup, int32_t x, int32_t y, int32_t width, int32_t height);
 	static void _xdg_popup_on_popup_done(void *data, struct xdg_popup *xdg_popup);
 	static void _xdg_popup_on_repositioned(void *data, struct xdg_popup *xdg_popup, uint32_t token);
+
+	// wlr-layer-shell event handlers.
+	static void _wlr_layer_surface_on_configure(void *data, struct zwlr_layer_surface_v1 *wlr_layer_surface, uint32_t serial, uint32_t width, uint32_t height);
+	static void _wlr_layer_surface_on_closed(void *data, struct zwlr_layer_surface_v1 *wlr_layer_surface);
 
 	// wayland-protocols event handlers.
 	static void _zwp_locked_pointer_v1_on_locked(void *data, struct zwp_locked_pointer_v1 *zwp_locked_pointer_v1);
@@ -1034,6 +1056,11 @@ private:
 		.repositioned = _xdg_popup_on_repositioned,
 	};
 
+	static constexpr struct zwlr_layer_surface_v1_listener wlr_layer_surface_listener = {
+		.configure = _wlr_layer_surface_on_configure,
+		.closed = _wlr_layer_surface_on_closed,
+	};
+
 	// wayland-protocols event listeners.
 	static constexpr struct zwp_locked_pointer_v1_listener zwp_locked_pointer_v1_listener{
 		.locked = _zwp_locked_pointer_v1_on_locked,
@@ -1218,6 +1245,20 @@ private:
 	static Vector<uint8_t> _wl_data_offer_read(struct wl_display *wl_display, const char *p_mime, struct wl_data_offer *wl_data_offer);
 	static Vector<uint8_t> _wp_primary_selection_offer_read(struct wl_display *wl_display, const char *p_mime, struct zwp_primary_selection_offer_v1 *wp_primary_selection_offer);
 
+	// Anchor, margin and size triplet describing a layer surface's placement.
+	struct LayerSurfaceConfig {
+		uint32_t anchor = 0;
+		int32_t margin_top = 0;
+		int32_t margin_right = 0;
+		int32_t margin_bottom = 0;
+		int32_t margin_left = 0;
+		int32_t width = 0;
+		int32_t height = 0;
+	};
+	static LayerSurfaceConfig _calculate_layer_surface_config(const Rect2i &p_rect, const Size2i &p_output_size);
+	static uint32_t _wayland_layer_to_protocol(WaylandLayer p_layer);
+	void _window_create_layer_surface(WindowState &p_ws);
+
 	// Crashes if there's an error in the display and crashes if so.
 	static void _wl_display_check_error(struct wl_display *wl_display);
 
@@ -1311,6 +1352,9 @@ public:
 	void window_set_borderless(DisplayServerEnums::WindowID p_window_id, bool p_borderless);
 	void window_set_title(DisplayServerEnums::WindowID p_window_id, const String &p_title);
 	void window_set_app_id(DisplayServerEnums::WindowID p_window_id, const String &p_app_id);
+	bool is_wayland_layer_shell_supported() const;
+	void window_set_wayland_layer(DisplayServerEnums::WindowID p_window_id, WaylandLayer p_layer);
+	WaylandLayer window_get_wayland_layer(DisplayServerEnums::WindowID p_window_id) const;
 
 	bool window_is_focused(DisplayServerEnums::WindowID p_window_id);
 
