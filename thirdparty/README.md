@@ -1245,6 +1245,7 @@ Files extracted from upstream source:
 The following files are extracted from thirdparty sources:
 
 - `mesa/wayland-drm.xml`: https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.3.0/src/egl/wayland/wayland-drm/wayland-drm.xml
+- `staging/wlr-layer-shell/wlr-layer-shell-unstable-v1.xml`: https://gitlab.freedesktop.org/wlroots/wlroots/-/blob/0.20.2/protocol/wlr-layer-shell-unstable-v1.xml
 
 
 ## wslay

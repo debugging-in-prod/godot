@@ -589,6 +589,33 @@ bool Window::get_flag(Flags p_flag) const {
 	return flags[p_flag];
 }
 
+void Window::set_wayland_layer(WaylandLayer p_layer) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_layer, WAYLAND_LAYER_OVERLAY + 1);
+
+	if (wayland_layer == p_layer) {
+		return;
+	}
+
+	wayland_layer = p_layer;
+
+	if (window_id != DisplayServerEnums::INVALID_WINDOW_ID) {
+		DisplayServer::get_singleton()->window_set_wayland_layer(p_layer, window_id);
+	}
+}
+
+Window::WaylandLayer Window::get_wayland_layer() const {
+	ERR_READ_THREAD_GUARD_V(WAYLAND_LAYER_NORMAL);
+
+	// Ask the display server once the window exists, so that a layer set through
+	// ProjectSettings rather than through this property is still reported here.
+	if (window_id != DisplayServerEnums::INVALID_WINDOW_ID) {
+		return (WaylandLayer)DisplayServer::get_singleton()->window_get_wayland_layer(window_id);
+	}
+
+	return wayland_layer;
+}
+
 bool Window::is_popup() const {
 	return (get_flag(Window::FLAG_POPUP) && get_flag(Window::FLAG_NO_FOCUS)) || get_flag(Window::FLAG_MOUSE_PASSTHROUGH);
 }
@@ -3384,6 +3411,8 @@ void Window::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_initial_position", "initial_position"), &Window::set_initial_position);
 	ClassDB::bind_method(D_METHOD("get_initial_position"), &Window::get_initial_position);
+	ClassDB::bind_method(D_METHOD("set_wayland_layer", "layer"), &Window::set_wayland_layer);
+	ClassDB::bind_method(D_METHOD("get_wayland_layer"), &Window::get_wayland_layer);
 
 	ClassDB::bind_method(D_METHOD("set_current_screen", "index"), &Window::set_current_screen);
 	ClassDB::bind_method(D_METHOD("get_current_screen"), &Window::get_current_screen);
@@ -3578,6 +3607,7 @@ void Window::_bind_methods() {
 
 	// Keep the enum values in sync with the `WindowInitialPosition` enum.
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "initial_position", PROPERTY_HINT_ENUM, "Absolute,Center of Primary Screen,Center of Main Window Screen,Center of Other Screen,Center of Screen With Mouse Pointer,Center of Screen With Keyboard Focus"), "set_initial_position", "get_initial_position");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "wayland_layer", PROPERTY_HINT_ENUM, "Normal,Background,Bottom,Top,Overlay"), "set_wayland_layer", "get_wayland_layer");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2I, "position", PROPERTY_HINT_NONE, "suffix:px"), "set_position", "get_position");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2I, "size", PROPERTY_HINT_NONE, "suffix:px"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "current_screen", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), "set_current_screen", "get_current_screen");
@@ -3704,6 +3734,12 @@ void Window::_bind_methods() {
 	BIND_ENUM_CONSTANT(WINDOW_INITIAL_POSITION_CENTER_OTHER_SCREEN);
 	BIND_ENUM_CONSTANT(WINDOW_INITIAL_POSITION_CENTER_SCREEN_WITH_MOUSE_FOCUS);
 	BIND_ENUM_CONSTANT(WINDOW_INITIAL_POSITION_CENTER_SCREEN_WITH_KEYBOARD_FOCUS);
+
+	BIND_ENUM_CONSTANT(WAYLAND_LAYER_NORMAL);
+	BIND_ENUM_CONSTANT(WAYLAND_LAYER_BACKGROUND);
+	BIND_ENUM_CONSTANT(WAYLAND_LAYER_BOTTOM);
+	BIND_ENUM_CONSTANT(WAYLAND_LAYER_TOP);
+	BIND_ENUM_CONSTANT(WAYLAND_LAYER_OVERLAY);
 
 	GDVIRTUAL_BIND(_get_contents_minimum_size);
 

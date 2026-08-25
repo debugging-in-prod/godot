@@ -2331,6 +2331,14 @@
 				Returns the V-Sync mode of the given window.
 			</description>
 		</method>
+		<method name="window_get_wayland_layer" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="window_id" type="int" default="0" />
+			<description>
+				Returns the desktop layer the given window is placed on. See [enum Window.WaylandLayer] for the available layers.
+				[b]Note:[/b] This method is implemented only on Wayland, and returns [constant Window.WAYLAND_LAYER_NORMAL] everywhere else.
+			</description>
+		</method>
 		<method name="window_is_focused" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="window_id" type="int" default="0" />
@@ -2670,6 +2678,16 @@
 				[b]Note:[/b] V-Sync modes other than [constant VSYNC_ENABLED] are only supported in the Forward+ and Mobile rendering methods, not Compatibility.
 			</description>
 		</method>
+		<method name="window_set_wayland_layer">
+			<return type="void" />
+			<param index="0" name="layer" type="int" />
+			<param index="1" name="window_id" type="int" default="0" />
+			<description>
+				Places the given window on a desktop layer, so that it sits above or below regular windows. See [enum Window.WaylandLayer] for the available layers.
+				[b]Note:[/b] This method is implemented only on Wayland compositors implementing the [code]wlr-layer-shell[/code] protocol, and does nothing everywhere else. Use [constant FEATURE_WAYLAND_LAYER_SHELL] to check for support at runtime.
+				[b]Note:[/b] Whether a window is layered is decided when it is created, so an existing window can only be moved between two layers, not to or from [constant Window.WAYLAND_LAYER_NORMAL].
+			</description>
+		</method>
 		<method name="window_set_window_buttons_offset">
 			<return type="void" />
 			<param index="0" name="offset" type="Vector2i" />
@@ -2825,6 +2843,9 @@
 		</constant>
 		<constant name="FEATURE_PIP_MODE" value="36" enum="Feature">
 			Display server supports putting the application in picture-in-picture mode. [b]Android[/b]
+		</constant>
+		<constant name="FEATURE_WAYLAND_LAYER_SHELL" value="37" enum="Feature">
+			Display server supports placing windows on a desktop layer, so that they can sit above or below regular windows. [b]Linux (Wayland)[/b]
 		</constant>
 		<constant name="ROLE_UNKNOWN" value="0" enum="AccessibilityRole" deprecated="Use [AccessibilityServer] instead.">
 			Unknown or custom role.

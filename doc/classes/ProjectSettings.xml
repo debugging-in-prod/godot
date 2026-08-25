@@ -1115,6 +1115,15 @@
 			[b]Note:[/b] The [b]Adaptive[/b] and [b]Mailbox[/b] V-Sync modes are only supported in the Forward+ and Mobile rendering methods, not Compatibility.
 			[b]Note:[/b] This property is only read when the project starts. To change the V-Sync mode at runtime, call [method DisplayServer.window_set_vsync_mode] instead.
 		</member>
+		<member name="display/window/wayland/layer" type="int" setter="" getter="" default="0">
+			The desktop layer the main window is placed on. See [enum Window.WaylandLayer] for the available layers.
+			[b]Note:[/b] This is only supported on Wayland compositors implementing the [code]wlr-layer-shell[/code] protocol, and is ignored everywhere else. Use [constant DisplayServer.FEATURE_WAYLAND_LAYER_SHELL] to check for support at runtime.
+			[b]Note:[/b] A window's layer is fixed when the window is created, so this setting is only read at startup.
+		</member>
+		<member name="display/window/wayland/layer_screen" type="int" setter="" getter="" default="-1">
+			Index of the screen a layered main window is placed on. If [code]-1[/code], the largest available screen is used.
+			[b]Note:[/b] This is only used when [member display/window/wayland/layer] is not [constant Window.WAYLAND_LAYER_NORMAL], as regular Wayland windows cannot choose their own screen.
+		</member>
 		<member name="dotnet/project/assembly_name" type="String" setter="" getter="" default="&quot;&quot;">
 			Name of the .NET assembly. This name is used as the name of the [code].csproj[/code] and [code].sln[/code] files. By default, it's set to the name of the project ([member application/config/name]) allowing to change it in the future without affecting the .NET assembly.
 		</member>
