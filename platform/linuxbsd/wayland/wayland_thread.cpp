@@ -1374,6 +1374,15 @@ void WaylandThread::_wl_output_on_mode(void *data, struct wl_output *wl_output, 
 	ScreenState *ss = (ScreenState *)data;
 	ERR_FAIL_NULL(ss);
 
+	// A compositor may advertise every mode the output supports, not just the
+	// active one -- cosmic-comp sends all 29 for a typical monitor. Only the mode
+	// flagged current describes the screen we are actually on; without this check
+	// the last mode in the list wins, which is usually the smallest the display
+	// can do (640x480), and every screen query is wrong from then on.
+	if (!(flags & WL_OUTPUT_MODE_CURRENT)) {
+		return;
+	}
+
 	ss->pending_data.size.width = width;
 	ss->pending_data.size.height = height;
 
