@@ -790,8 +790,13 @@ void DisplayServerWayland::show_window(WindowID p_window_id) {
 			// track them and we're gonna get our events transformed in unexpected ways.
 			wd.rect.position = Point2i();
 
-			// Set Wayland layer for main window before creating it
+			// Set Wayland layer for main window before creating it.
+			// NOTE: WindowData::wayland_layer must be kept in step with the thread
+			// side, otherwise window_set_size() and window_set_position() take the
+			// xdg-toplevel branch and silently do nothing to a layer surface -- the
+			// window then never leaves the size it was created at.
 			if (p_window_id == MAIN_WINDOW_ID && main_window_wayland_layer != 0) {
+				wd.wayland_layer = main_window_wayland_layer;
 				wayland_thread.window_set_wayland_layer(p_window_id, main_window_wayland_layer);
 			}
 
@@ -1047,6 +1052,18 @@ void DisplayServerWayland::window_set_title(const String &p_title, DisplayServer
 
 void DisplayServerWayland::window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServer::WindowID p_window_id) {
 	wayland_thread.window_set_mouse_passthrough(p_window_id, p_region);
+}
+
+void DisplayServerWayland::window_set_mouse_passthrough_regions(const TypedArray<Rect2i> &p_regions, DisplayServer::WindowID p_window_id) {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	Vector<Rect2i> regions;
+	regions.resize(p_regions.size());
+	for (int i = 0; i < p_regions.size(); i++) {
+		regions.write[i] = p_regions[i];
+	}
+
+	wayland_thread.window_set_input_regions(p_window_id, regions);
 }
 
 void DisplayServerWayland::window_set_rect_changed_callback(const Callable &p_callable, DisplayServer::WindowID p_window_id) {

@@ -1185,6 +1185,7 @@ public:
 
 	// Mouse passthrough for transparent overlays
 	void window_set_mouse_passthrough(DisplayServer::WindowID p_window_id, const Vector<Vector2> &p_region);
+	void window_set_input_regions(DisplayServer::WindowID p_window_id, const Vector<Rect2i> &p_regions);
 
 	ScreenData screen_get_data(int p_screen) const;
 	int get_screen_count() const;

@@ -4863,6 +4863,28 @@ bool WaylandThread::window_get_idle_inhibition(DisplayServer::WindowID p_window_
 	return ws.wp_idle_inhibitor != nullptr;
 }
 
+void WaylandThread::window_set_input_regions(DisplayServer::WindowID p_window_id, const Vector<Rect2i> &p_regions) {
+	ERR_FAIL_COND(!windows.has(p_window_id));
+	WindowState &ws = windows[p_window_id];
+	ERR_FAIL_NULL(ws.wl_surface);
+
+	// An empty region accepts no pointer input at all, so the whole surface is
+	// transparent to clicks. Adding rectangles carves out the parts that stay
+	// interactive.
+	struct wl_region *input_region = wl_compositor_create_region(registry.wl_compositor);
+	for (const Rect2i &rect : p_regions) {
+		if (rect.size.width <= 0 || rect.size.height <= 0) {
+			continue;
+		}
+		wl_region_add(input_region, rect.position.x, rect.position.y, rect.size.width, rect.size.height);
+	}
+
+	wl_surface_set_input_region(ws.wl_surface, input_region);
+	wl_region_destroy(input_region);
+
+	wl_surface_commit(ws.wl_surface);
+}
+
 void WaylandThread::window_set_mouse_passthrough(DisplayServer::WindowID p_window_id, const Vector<Vector2> &p_region) {
 	ERR_FAIL_COND(!windows.has(p_window_id));
 	WindowState &ws = windows[p_window_id];

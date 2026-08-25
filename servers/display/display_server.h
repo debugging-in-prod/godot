@@ -474,6 +474,15 @@ public:
 
 	virtual void window_set_mouse_passthrough(const Vector<Vector2> &p_region, WindowID p_window = MAIN_WINDOW_ID);
 
+	// Declares the areas of the window that accept pointer input; everything
+	// outside them passes through to whatever is behind. Unlike
+	// window_set_mouse_passthrough() this takes disjoint rectangles, which is what
+	// Wayland's wl_surface.set_input_region actually models, and it does not
+	// require the client to know where the pointer is -- something a Wayland
+	// client cannot ask for once its surface stops receiving pointer events.
+	// An empty array makes the whole window pass through.
+	virtual void window_set_mouse_passthrough_regions(const TypedArray<Rect2i> &p_regions, WindowID p_window = MAIN_WINDOW_ID) {}
+
 	virtual int window_get_current_screen(WindowID p_window = MAIN_WINDOW_ID) const = 0;
 	virtual void window_set_current_screen(int p_screen, WindowID p_window = MAIN_WINDOW_ID) = 0;
 
